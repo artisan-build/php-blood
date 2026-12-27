@@ -1808,6 +1808,32 @@ if __name__ == '__main__':
             var_dump($copy[0] === $copy[1], $copy[0]->__serialize(), DateInterval::__set_state($data));
         }
     ''')
+    compare_source('absolute modifiers replace local fields without switching zones', b'''<?php
+        $d = new DateTimeImmutable('2024-02-03 12:34:56.123456+05:30');
+        foreach (['2024-02-29', '2024-02-30 00:00', '2024-03-01T01:02:03.000009-09:00'] as $input) {
+            var_dump($d->modify($input)->format('Y-m-d H:i:s.u e'), DateTime::getLastErrors());
+        }
+        var_dump($d->format('c'));
+    ''')
+    compare_source('inherited date factories skip constructors and retain the called class', b'''<?php
+        class Clock extends DateTime {
+            public $tag = 'default';
+            function __construct() { echo 'constructor'; }
+            static function make() { return parent::createFromFormat('!Y-m-d', '2024-02-29'); }
+            function getOffset(): int { return 42; }
+        }
+        class Child extends Clock {}
+        foreach ([Child::make(), Child::createFromFormat('!Y-m-d', '2024-03-01')] as $d) {
+            var_dump(get_class($d), $d->tag, $d->format('c'), $d->getOffset());
+        }
+        foreach (['format', 'getOffset'] as $name) {
+            $m = new ReflectionMethod(Child::class, $name);
+            var_dump($m->class, $m->isInternal(), $m->getFileName() === false);
+        }
+        $c = new ReflectionClass(Child::class);
+        var_dump($c->getConstructor()->class, $c->getMethod('format')->class);
+        foreach ($c->getMethods() as $method) { echo $method->class, ':', $method->name, ';'; }
+    ''')
     compare_source('numeric and named weekdays use different clocks', b'''<?php
         $d = new DateTimeImmutable('2024-02-03 12:34:56.123456');
         foreach (['next weekday', '1 weekday', '0 weekdays', '-5 weekdays', 'next week', '1 week',

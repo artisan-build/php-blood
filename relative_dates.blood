@@ -9,6 +9,16 @@ priv fn modify_date(mut h: Heap, id: u64, input: Vec<u8>, call: str, mut out: Ou
         out.fatal = "DateMalformedStringException: $message"
         return .Null
     }
+    // An ISO calendar modifier replaces local fields, not the receiver's
+    // timezone. A date without a clock preserves even the microseconds.
+    if input.len() >= 10 && input[4] == '-' && input[7] == '-' {
+        let .Some(parsed) = parse_instant(mut h, input, time.zone, true) else { out.unsupported = true; return .Null }
+        let clock = input.len() > 11 && (input[10] == 'T' || input[10] == ' ') && std.text.is_ascii_digit(input[11])
+        let local = parsed.seconds+zone_seconds(parsed.zone)-zone_seconds(time.zone)
+        let updated = Instant { seconds: local+if clock { 0 } else { civil_time(time).time },
+            micros: if clock { parsed.micros } else { time.micros }, zone: time.zone }
+        return store_instant(mut h, id, updated)
+    }
     let .Some(updated) = relative_instant(time, input) else { out.unsupported = true; return .Null }
     h.date_issues = []
     store_instant(mut h, id, updated)

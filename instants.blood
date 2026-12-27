@@ -229,6 +229,17 @@ priv fn interval_header(name: str) -> Vec<str> {
 }
 
 priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) -> Vec<str> {
+    if name.contains("::") {
+        let pair = name.split("::")
+        if std.text.eq_ignore_ascii_case(pair[1], "createFromFormat") || std.text.eq_ignore_ascii_case(pair[1], "getLastErrors") {
+            let target = class_name(h, code, pair[0])
+            if implementation(code, target, pair[1]) < code.len() { return [] }
+            for base in ["DateTime", "DateTimeImmutable"] {
+                if derives(code, target, base) { return static_date_header("$base::${pair[1]}") }
+            }
+            return []
+        }
+    }
     if name.starts_with("parent::") {
         // Resolve the declaring scope, even for an inherited trait method.
         // A user-defined parent must still get its own override first.
@@ -241,7 +252,6 @@ priv fn instant_header(h: Heap, code: Vec<Instruction>, name: str, slot: str) ->
         let zone = std.text.eq_ignore_ascii_case(parent, "DateTimeZone")
         if !zone && !std.text.eq_ignore_ascii_case(parent, "DateTime") && !std.text.eq_ignore_ascii_case(parent, "DateTimeImmutable") { return [] }
         let method = name[8..].clone()
-        if !zone && std.text.eq_ignore_ascii_case(method, "getLastErrors") { return static_date_header("$parent::$method") }
         let .Object(id) = h.cells[h.vars[variable(slot)]].value else { return [] }
         if !inherits(h.tables[id], parent) { return [] }
         let initialized = if zone { h.tables[id].timezone is .Some(_) } else { h.tables[id].instant is .Some(_) }
@@ -420,7 +430,9 @@ priv fn invoke_instant(mut h: Heap, code: Vec<Instruction>, pc: u64, header: Vec
         return true
     }
     let result = if method == "createFromFormat" {
-        format_factory(mut h, owner, header, args, mut out)
+        let target = w[1].split("::")[0].clone()
+        let called = class_name(h, code, if target == "parent" || target == "self" { "static" } else { target })
+        format_factory(mut h, code, called, header, args, mut out)
     } else if method == "diff" {
         let .Object(id) = h.cells[receiver].value else { assert false; return true }
         date_difference(mut h, id, owner, args, mut out)
